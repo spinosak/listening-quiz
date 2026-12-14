@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Listening Quiz</title>
+<meta name="claude:search" content="A music listening quiz for studying. You load your own audio files, hear each clip, and answer which genre it is and who composed it. It has multiple choice and typed-answer modes, a score summary, and a retry-missed option. Similar to a music appreciation exam practice tool or flashcards for listening.">
+<style>
+:root{--bg:#FFF9EC;--fg:#0E273C;--card:#FFFDF6;--bd:#e3dccb;--ac:#0E273C;--gold:#D4A94E;--hd:#0E273C;--hdt:#FFF9EC;--ok:#dcebd8;--okb:#2f7d3a;--no:#f3dcd6;--nob:#a63a2e;--mut:#7C7C7C;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--fg);font:19px/1.5 "EB Garamond",Garamond,Georgia,serif}
+main{max-width:640px;margin:0 auto;padding:18px}
+h1{font-size:1.7rem;font-weight:600;background:var(--hd);color:var(--hdt);padding:20px 22px;border-radius:12px;border-bottom:4px solid var(--gold);margin:6px 0 16px}
+h2{font-size:1.2rem;font-weight:600;margin:0 0 8px}
+p{margin:0 0 12px}.mute{color:var(--mut);font-size:.95rem}
+.card{background:var(--card);border:1px solid var(--bd);border-left:5px solid var(--gold);border-radius:10px;padding:16px;margin:12px 0;font-size:1.1rem;box-shadow:0 1px 3px rgba(14,39,60,.08)}
+button{font:inherit;cursor:pointer;color:var(--fg);background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:10px 18px;margin:10px 6px 0 0}
+button:hover{border-color:var(--gold)}
+button:focus-visible,input:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+button.primary{background:var(--gold);color:#0E273C;font-weight:600;border:0;padding:11px 22px}
+button:disabled{opacity:.5;cursor:not-allowed}
+.opts{margin:8px 0 18px}
+.opts button{display:block;width:100%;text-align:left;margin:9px 0;padding:13px 16px;border-radius:10px;box-shadow:0 1px 2px rgba(14,39,60,.08);transition:transform .1s,border-color .1s}
+.opts button:hover{transform:translateY(-1px)}
+.opts button.on{border-color:var(--gold);border-width:2px;padding:12px 15px;background:var(--bg)}
+.opts button.right{background:var(--ok);border-color:var(--okb)}
+.opts button.wrong{background:var(--no);border-color:var(--nob)}
+input[type=text]{font:inherit;width:100%;padding:11px 14px;border:1px solid var(--bd);border-radius:10px;background:var(--bg);color:var(--fg)}
+audio{width:100%;margin:6px 0 18px}
+.bar{height:6px;background:var(--bd);border-radius:3px;margin-bottom:8px}
+.bar i{display:block;height:6px;background:var(--gold);border-radius:3px}
+.fb{margin:8px 0 6px;font-weight:600;border-radius:8px;padding:10px 14px}
+.fb:empty{display:none}
+.fb.good{background:var(--ok);border:1px solid var(--okb)}
+.fb.bad{background:var(--no);border:1px solid var(--nob)}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:6px 18px}
+label.chk{display:flex;gap:6px;align-items:center}
+table{width:100%;border-collapse:collapse;font-size:1rem}
+td,th{text-align:left;padding:6px 8px;border-bottom:1px solid var(--bd);vertical-align:top}
+th{color:var(--mut);font-weight:600}
+.hide{display:none}
+</style>
+</head>
+<body>
+<main>
+<h1>Listening quiz</h1>
+<p class="mute">Hear a clip, then name the genre and, where it applies, the composer.</p>
+
+<section id="setup">
+  <div class="card">
+    <h2>Practice for the listening exam</h2>
+    <p class="mute" id="status" aria-live="polite">Loading songs…</p>
+  </div>
+  <div class="card hide" id="optCard">
+    <h2>Choose how to quiz</h2>
+    <div class="row">
+      <label class="chk"><input type="radio" name="mode" value="mc" checked> Multiple choice</label>
+      <label class="chk"><input type="radio" name="mode" value="type"> Type answers (harder, closer to an exam)</label>
+      <label class="chk"><input type="checkbox" id="shuffle" checked> Shuffle order</label>
+    </div>
+    <p style="margin-top:14px"><button class="primary" id="start">Start quiz</button></p>
+  </div>
+</section>
+
+<section id="quiz" class="hide">
+  <div class="bar"><i id="prog"></i></div>
+  <p class="mute" id="count"></p>
+  <div class="card">
+    <audio id="player" controls></audio>
+    <div id="fields"></div>
+    <div id="fb" class="fb" aria-live="polite"></div>
+    <div class="row">
+      <button class="primary" id="check">Check answer</button>
+      <button id="next" class="hide">Next</button>
+      <button id="quit">End quiz</button>
+    </div>
+  </div>
+</section>
+
+<section id="done" class="hide">
+  <div class="card">
+    <h2 id="score"></h2>
+    <div id="missed"></div>
+    <div class="row" style="margin-top:14px">
+      <button class="primary" id="retry">Retry missed</button>
+      <button id="again">Restart all</button>
+      <button id="back">Back to start</button>
+    </div>
+  </div>
+</section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+let items = [], queue = [], idx = 0, results = [], mode = 'mc', checked = false, picks = {};
+
+function parseName(name){
+  const base = name.replace(/\.[^.]+$/, '');
+  const p = base.normalize('NFC').split(/\s+[-\u2010-\u2015\u2212]\s+|_/).map(s=>s.trim()).filter(Boolean);
+  const noComp = /^(anonymous|anon\.?|unknown|none|n\/a|na|-)$/i;
+  const comp = c => noComp.test(c||'') ? '' : (c||'');
+  if(p.length >= 2) return {genre:p[0], composer:comp(p[1]), title:base};
+  return {genre:base, composer:'', title:base};
+}
+async function load(){
+  try{
+    const r = await fetch('songs.json', {cache:'no-cache'});
+    if(!r.ok) throw new Error('songs.json was not found (HTTP '+r.status+'). It must sit next to index.html.');
+    const names = await r.json();
+    if(!names.length) throw new Error('songs.json is empty. Put audio files directly inside the audio folder and run make_songs_json.py again.');
+    const noComp = /^(anonymous|anon\.?|unknown|none|n\/a|na|-)$/i;
+    items = names.map(n=>{
+      if(typeof n === 'string'){ const g = parseName(n); return {url:'audio/'+encodeURIComponent(n), title:g.title, genre:g.genre, composer:g.composer, name:n}; }
+      const c = (n.composer||'').trim();
+      return {url:'audio/'+encodeURIComponent(n.file), title:n.title||'', genre:(n.genre||'').trim(), composer:noComp.test(c)?'':c, name:n.file};
+    });
+    const skipped = items.filter(i=>!i.genre).map(i=>i.name);
+    items = items.filter(i=>i.genre);
+    if(!items.length) throw new Error('No songs have a genre yet. Open songs.json, fill in "genre" for each song (and "composer" if it has one), save, and refresh. Waiting on: '+skipped.slice(0,5).join(' | ')+(skipped.length>5?' …':''));
+    $('status').textContent = items.length+' songs ready. Listen to each clip, then name the genre and, when there is one, the composer.' + (skipped.length ? ' Skipped '+skipped.length+' with names that did not match: '+skipped.join(', ') : '');
+    $('optCard').classList.remove('hide');
+  }catch(e){
+    $('status').textContent = 'Could not load songs: ' + e.message + (location.protocol==='file:' ? ' You opened this as a local file, so open it through a web server instead.' : '');
+  }
+}
+load();
+const shuf = a => { a=[...a]; for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]];} return a; };
+const norm = s => (s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim();
+function same(ans, key, isComposer){
+  const a = norm(ans), k = norm(key);
+  if(!a) return false;
+  if(a === k) return true;
+  if(isComposer){ const last = k.split(' ').pop(); return a === last; }
+  return false;
+}
+
+$('start').onclick = () => {
+  const bad = items.filter(i=>!i.genre);
+  if(bad.length && !confirm(bad.length+' song(s) have no genre and will be skipped. Continue?')) return;
+  mode = document.querySelector('input[name=mode]:checked').value;
+  begin(items.filter(i=>i.genre), $('shuffle').checked);
+};
+function begin(list, doShuffle){
+  queue = doShuffle ? shuf(list) : list; idx = 0; results = [];
+  if(!queue.length) return;
+  $('setup').classList.add('hide'); $('done').classList.add('hide'); $('quiz').classList.remove('hide');
+  show();
+}
+function field(key, label, correct, pool){
+  const wrap = document.createElement('div'); wrap.dataset.key = key;
+  if(mode === 'mc') pool = shuf([correct].concat(shuf(pool.filter(o=>o && norm(o)!==norm(correct))).slice(0,3)));
+  const h = document.createElement('h2'); h.textContent = label; wrap.appendChild(h);
+  if(mode === 'type'){
+    const i = document.createElement('input'); i.type='text'; i.id='in-'+key; i.autocomplete='off'; i.setAttribute('aria-label', label);
+    i.onkeydown = e => { if(e.key==='Enter'){ e.preventDefault(); (checked ? $('next') : $('check')).click(); } };
+    wrap.appendChild(i);
+    const sp = document.createElement('div'); sp.style.height='16px'; wrap.appendChild(sp);
+  } else {
+    const box = document.createElement('div'); box.className='opts';
+    pool.forEach(o=>{
+      const b = document.createElement('button'); b.textContent = o || 'Not applicable';
+      b.onclick = ()=>{ if(checked) return; picks[key]=o; [...box.children].forEach(c=>c.classList.remove('on')); b.classList.add('on'); };
+      b.dataset.val = o; box.appendChild(b);
+    });
+    wrap.appendChild(box);
+  }
+  return wrap;
+}
+function show(){
+  const it = queue[idx]; checked = false; picks = {};
+  $('prog').style.width = (idx/queue.length*100)+'%';
+  $('count').textContent = 'Song '+(idx+1)+' of '+queue.length;
+  const p = $('player'); p.src = it.url; p.load(); p.play().catch(()=>{});
+  const f = $('fields'); f.innerHTML = '';
+  const genres = [...new Set(items.map(i=>i.genre).filter(Boolean))].sort();
+  f.appendChild(field('genre','What genre is this?', it.genre, genres));
+  if(it.composer){
+    const comps = [...new Set(items.map(i=>i.composer).filter(Boolean))].sort();
+    f.appendChild(field('composer','Who composed it?', it.composer, comps ));
+  }
+  $('fb').textContent=''; $('fb').className='fb';
+  $('check').classList.remove('hide'); $('next').classList.add('hide');
+  const first = f.querySelector('input'); if(first) first.focus();
+}
+$('check').onclick = () => {
+  if(checked) return;
+  const it = queue[idx];
+  const keys = ['genre'].concat(it.composer ? ['composer'] : []);
+  const given = {}, ok = {};
+  keys.forEach(k=>{
+    given[k] = mode==='type' ? ($('in-'+k).value.trim()) : (picks[k] ?? '');
+    ok[k] = same(given[k], it[k], k==='composer');
+  });
+  if(mode==='mc' && keys.some(k=>picks[k]===undefined)){ $('fb').textContent='Pick an answer for each question first.'; $('fb').className='fb bad'; return; }
+  checked = true;
+  results.push({it, given, ok, keys});
+  keys.forEach(k=>{
+    const w = $('fields').querySelector('[data-key='+k+']');
+    if(mode==='mc'){
+      [...w.querySelectorAll('button')].forEach(b=>{
+        if(norm(b.dataset.val)===norm(it[k])) b.classList.add('right');
+        else if(b.classList.contains('on')) b.classList.add('wrong');
+      });
+    } else { const i=w.querySelector('input'); i.disabled=true; }
+  });
+  const all = keys.every(k=>ok[k]);
+  const lines = keys.map(k=>(ok[k]?'✓ ':'✗ ')+(k==='genre'?'Genre: ':'Composer: ')+it[k]);
+  $('fb').textContent = (all?'Correct. ':'Not quite. ')+lines.join('   ')+(it.title&&norm(it.title)!==norm(it.genre)?'   Title: '+it.title:'');
+  $('fb').className = 'fb '+(all?'good':'bad');
+  $('check').classList.add('hide'); $('next').classList.remove('hide'); $('next').textContent = idx+1<queue.length?'Next song':'See results'; $('next').focus();
+};
+$('next').onclick = () => { idx++; idx<queue.length ? show() : finish(); };
+$('quit').onclick = () => { $('player').pause(); results.length ? finish() : back(); };
+function finish(){
+  $('player').pause(); $('quiz').classList.add('hide'); $('done').classList.remove('hide');
+  let pts=0, tot=0; results.forEach(r=>r.keys.forEach(k=>{tot++; if(r.ok[k]) pts++;}));
+  $('score').textContent = 'You scored '+pts+' of '+tot+' ('+(tot?Math.round(pts/tot*100):0)+'%)';
+  const miss = results.filter(r=>r.keys.some(k=>!r.ok[k]));
+  const m = $('missed'); m.innerHTML='';
+  if(!miss.length){ m.textContent='Every answer was right.'; }
+  else {
+    const t = document.createElement('table');
+    t.innerHTML = '<tr><th>Song</th><th>Correct</th><th>You said</th></tr>';
+    miss.forEach(r=>{
+      const tr = document.createElement('tr');
+      [r.it.title||(r.it.genre+(r.it.composer?' - '+r.it.composer:'')),
+       r.it.genre+(r.it.composer?' / '+r.it.composer:''),
+       (r.given.genre||'(blank)')+(r.it.composer?' / '+(r.given.composer||'(blank)'):'')
+      ].forEach(s=>{const td=document.createElement('td');td.textContent=s;tr.appendChild(td);});
+      t.appendChild(tr);
+    });
+    m.appendChild(t);
+  }
+  $('retry').disabled = !miss.length;
+  $('retry').onclick = () => begin(miss.map(r=>r.it), true);
+}
+$('again').onclick = () => begin(items.filter(i=>i.genre), $('shuffle').checked);
+function back(){ $('player').pause(); ['quiz','done'].forEach(i=>$(i).classList.add('hide')); $('setup').classList.remove('hide'); }
+$('back').onclick = back;
+</script>
+</body>
+</html>
