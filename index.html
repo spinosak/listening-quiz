@@ -58,6 +58,7 @@ th{color:var(--mut);font-weight:600}
     <div class="row">
       <label class="chk"><input type="radio" name="mode" value="mc" checked> Multiple choice</label>
       <label class="chk"><input type="radio" name="mode" value="type"> Type answers (harder, closer to an exam)</label>
+      <label class="chk"><input type="radio" name="mode" value="listen"> Just listen (random order, click next)</label>
       <label class="chk"><input type="checkbox" id="shuffle" checked> Shuffle order</label>
     </div>
     <p style="margin-top:14px"><button class="primary" id="start">Start quiz</button></p>
@@ -121,11 +122,35 @@ async function load(){
     if(!items.length) throw new Error('No songs have a genre yet. Open songs.json, fill in "genre" for each song (and "composer" if it has one), save, and refresh. Waiting on: '+skipped.slice(0,5).join(' | ')+(skipped.length>5?' …':''));
     $('status').textContent = items.length+' songs ready. Listen to each clip, then name the genre and, when there is one, the composer.' + (skipped.length ? ' Skipped '+skipped.length+' with names that did not match: '+skipped.join(', ') : '');
     $('optCard').classList.remove('hide');
+    restore();
   }catch(e){
     $('status').textContent = 'Could not load songs: ' + e.message + (location.protocol==='file:' ? ' You opened this as a local file, so open it through a web server instead.' : '');
   }
 }
 load();
+function saveState(screen){
+  try{ localStorage.setItem('lq-state', JSON.stringify({screen, mode, idx,
+    order:queue.map(i=>i.name),
+    results:results.map(r=>({n:r.it.name, given:r.given, ok:r.ok, keys:r.keys}))})); }catch(e){}
+}
+function clearState(){ try{ localStorage.removeItem('lq-state'); }catch(e){} }
+function restore(){
+  let st = null;
+  try{ st = JSON.parse(localStorage.getItem('lq-state')||'null'); }catch(e){}
+  if(!st || !st.order || !st.order.length) return;
+  const by = {}; items.forEach(i=>by[i.name]=i);
+  const q = st.order.map(n=>by[n]);
+  if(q.some(x=>!x)){ clearState(); return; }
+  queue = q; mode = st.mode || 'mc';
+  results = (st.results||[]).filter(r=>by[r.n]).map(r=>({it:by[r.n], given:r.given, ok:r.ok, keys:r.keys}));
+  const radio = document.querySelector('input[name=mode][value="'+mode+'"]'); if(radio) radio.checked = true;
+  $('setup').classList.add('hide');
+  if(st.screen === 'done'){ finish(); return; }
+  idx = mode === 'listen' ? Math.min(st.idx||0, queue.length-1) : results.length;
+  if(idx >= queue.length){ finish(); return; }
+  $('quiz').classList.remove('hide');
+  show();
+}
 const shuf = a => { a=[...a]; for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]];} return a; };
 const norm = s => (s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim();
 function same(ans, key, isComposer){
@@ -140,7 +165,7 @@ $('start').onclick = () => {
   const bad = items.filter(i=>!i.genre);
   if(bad.length && !confirm(bad.length+' song(s) have no genre and will be skipped. Continue?')) return;
   mode = document.querySelector('input[name=mode]:checked').value;
-  begin(items.filter(i=>i.genre), $('shuffle').checked);
+  begin(items.filter(i=>i.genre), mode==='listen'||$('shuffle').checked);
 };
 function begin(list, doShuffle){
   queue = doShuffle ? shuf(list) : list; idx = 0; results = [];
@@ -169,11 +194,13 @@ function field(key, label, correct, pool){
   return wrap;
 }
 function show(){
-  const it = queue[idx]; checked = false; picks = {};
+  const it = queue[idx]; checked = false; picks = {}; saveState('quiz');
   $('prog').style.width = (idx/queue.length*100)+'%';
   $('count').textContent = 'Song '+(idx+1)+' of '+queue.length;
   const p = $('player'); p.src = it.url; p.load(); p.play().catch(()=>{});
   const f = $('fields'); f.innerHTML = '';
+  if(mode==='listen'){ $('fb').textContent=''; $('fb').className='fb'; $('check').textContent='Show answer'; $('check').classList.remove('hide'); $('next').classList.remove('hide'); $('next').textContent='Next song'; return; }
+  $('check').textContent='Check answer';
   const genres = [...new Set(items.map(i=>i.genre).filter(Boolean))].sort();
   f.appendChild(field('genre','What genre is this?', it.genre, genres));
   if(it.composer){
@@ -186,6 +213,7 @@ function show(){
 }
 $('check').onclick = () => {
   if(checked) return;
+  if(mode==='listen'){ checked=true; const t=queue[idx]; $('fb').textContent = t.genre+(t.composer?' / '+t.composer:'')+(t.title&&norm(t.title)!==norm(t.genre)?' ('+t.title+')':''); $('check').classList.add('hide'); return; }
   const it = queue[idx];
   const keys = ['genre'].concat(it.composer ? ['composer'] : []);
   const given = {}, ok = {};
@@ -195,7 +223,7 @@ $('check').onclick = () => {
   });
   if(mode==='mc' && keys.some(k=>picks[k]===undefined)){ $('fb').textContent='Pick an answer for each question first.'; $('fb').className='fb bad'; return; }
   checked = true;
-  results.push({it, given, ok, keys});
+  results.push({it, given, ok, keys}); saveState('quiz');
   keys.forEach(k=>{
     const w = $('fields').querySelector('[data-key='+k+']');
     if(mode==='mc'){
@@ -211,9 +239,14 @@ $('check').onclick = () => {
   $('fb').className = 'fb '+(all?'good':'bad');
   $('check').classList.add('hide'); $('next').classList.remove('hide'); $('next').textContent = idx+1<queue.length?'Next song':'See results'; $('next').focus();
 };
-$('next').onclick = () => { idx++; idx<queue.length ? show() : finish(); };
+$('next').onclick = () => {
+  idx++;
+  if(idx>=queue.length){ if(mode==='listen'){ queue = shuf(queue); idx = 0; } else { finish(); return; } }
+  show();
+};
 $('quit').onclick = () => { $('player').pause(); results.length ? finish() : back(); };
 function finish(){
+  saveState('done');
   $('player').pause(); $('quiz').classList.add('hide'); $('done').classList.remove('hide');
   let pts=0, tot=0; results.forEach(r=>r.keys.forEach(k=>{tot++; if(r.ok[k]) pts++;}));
   $('score').textContent = 'You scored '+pts+' of '+tot+' ('+(tot?Math.round(pts/tot*100):0)+'%)';
@@ -236,8 +269,8 @@ function finish(){
   $('retry').disabled = !miss.length;
   $('retry').onclick = () => begin(miss.map(r=>r.it), true);
 }
-$('again').onclick = () => begin(items.filter(i=>i.genre), $('shuffle').checked);
-function back(){ $('player').pause(); ['quiz','done'].forEach(i=>$(i).classList.add('hide')); $('setup').classList.remove('hide'); }
+$('again').onclick = () => begin(items.filter(i=>i.genre), mode==='listen'||$('shuffle').checked);
+function back(){ clearState(); $('player').pause(); ['quiz','done'].forEach(i=>$(i).classList.add('hide')); $('setup').classList.remove('hide'); }
 $('back').onclick = back;
 </script>
 </body>
